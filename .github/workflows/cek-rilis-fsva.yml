@@ -1,0 +1,29 @@
+name: Cek rilis FSVA
+
+# Tes: apakah FSVA edisi baru sudah rilis, dan apakah situs sumber data bisa dibuka dari server GitHub.
+# Hanya membaca, tidak mengubah isi repo. Jalan saat file ini di-push, atau manual dari tab Actions.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/cek-rilis-fsva.yml
+      - data_scraping_pipeline/cek_rilis_fsva.py
+
+permissions:
+  contents: read
+
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - run: pip install requests
+
+      - run: python data_scraping_pipeline/cek_rilis_fsva.py
