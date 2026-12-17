@@ -1,14 +1,17 @@
 name: Cek rilis FSVA
 
-# Sebulan sekali mengecek apakah FSVA edisi baru sudah rilis di fsva.badanpangan.go.id.
+# Seminggu sekali mengecek apakah FSVA edisi baru sudah rilis di fsva.badanpangan.go.id.
 # Kalau sudah, dibuat satu Issue sebagai pemberitahuan. Dataset, ramalan, dan website tidak diubah.
 # Produksi Januari-April tetap diambil dari laptop, karena situs BDSP menolak server GitHub (403).
+#
+# Sebagian server GitHub (sekitar 1 dari 10) tidak bisa membuka situs FSVA. Kalau gagal karena itu, cukup
+# Re-run jobs atau tunggu minggu berikutnya; itu juga alasan jadwalnya mingguan, bukan bulanan.
 #
 # File ini berdiri sendiri: bisa disalin ke repo PANGNUSA di lokasi yang sama tanpa diubah.
 # Untuk mencoba pemberitahuannya: tab Actions > Cek rilis FSVA > Run workflow, isi edisi 2026.
 on:
   schedule:
-    - cron: "17 2 1 * *"   # tanggal 1 tiap bulan, 09.17 WIB
+    - cron: "17 2 * * 1"   # tiap Senin, 09.17 WIB
   workflow_dispatch:
     inputs:
       edisi:
@@ -25,7 +28,7 @@ permissions:
 
 jobs:
   cek:
-    # Jadwal bulanan tidak jalan di repo PDA, supaya pemberitahuannya tidak dobel
+    # Jadwal mingguan tidak jalan di repo PDA, supaya pemberitahuannya tidak dobel
     if: github.event_name != 'schedule' || github.repository != 'HaikalFrds/Indonesia_Rice_Early_Warning'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -38,14 +41,17 @@ jobs:
         env:
           EDISI: ${{ inputs.edisi }}
         run: |
-          import csv, json, os, urllib.request
+          import csv, json, os, sys, urllib.request
           from pathlib import Path
 
           def ncpr_terisi(tahun):
               """Jumlah daerah yang NCPR-nya sudah terisi; 0 berarti edisi itu belum rilis."""
               url = f"https://fsva.badanpangan.go.id/api/map-data.php?year={tahun}&level=1&code=62"
               req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-              peta = json.load(urllib.request.urlopen(req, timeout=180))
+              try:
+                  peta = json.load(urllib.request.urlopen(req, timeout=60))
+              except OSError as e:   # tidak tersambung, ditolak, atau timeout
+                  sys.exit(f"::error title=Situs FSVA tidak bisa dibuka::{e}. Klik Re-run jobs untuk mencoba dari server lain.")
               daerah = [g["properties"] for g in peta["vector"]["objects"]["62"]["geometries"]]
               return sum(((d.get("indicators") or {}).get("1") or {}).get("value") is not None for d in daerah)
 
@@ -55,7 +61,8 @@ jobs:
               terakhir = max(int(r["tahun"]) for r in csv.DictReader(f) if r["ncpr_metode_baru"])
 
           lengkap = ncpr_terisi(terakhir)
-          assert lengkap >= 500, f"FSVA {terakhir} hanya terisi {lengkap} daerah, format situs FSVA mungkin berubah"
+          if lengkap < 500:
+              sys.exit(f"::error title=Format situs FSVA mungkin berubah::FSVA {terakhir} hanya terisi {lengkap} daerah")
 
           edisi = int(os.environ["EDISI"] or terakhir + 1)
           terisi = ncpr_terisi(edisi)
