@@ -91,15 +91,18 @@ SUMBER = {"FSVA (Bapanas)": cek_fsva, "BDSP (Kementan)": cek_bdsp, "BPS": cek_bp
 
 def main() -> int:
     edisi, gagal = edisi_terakhir(), 0
+    ringkasan = os.environ.get("GITHUB_STEP_SUMMARY")
     tabel = ["| Sumber | Hasil | Keterangan |", "|---|---|---|"]
     for nama, cek in SUMBER.items():
         try:
             hasil, ket = "OK", cek(edisi)
         except Exception as e:   # satu sumber gagal tidak boleh menghentikan pengecekan sumber lain
-            hasil, ket, gagal = "GAGAL", f"{type(e).__name__}: {str(e)[:150]}".replace("|", "/").replace("\n", " "), gagal + 1
+            hasil, ket, gagal = "GAGAL", f"{type(e).__name__}: {str(e)[:300]}".replace("|", "/").replace("\n", " "), gagal + 1
         tabel.append(f"| {nama} | {hasil} | {ket} |")
         print(f"{hasil:5} {nama}: {ket}", flush=True)
-    if ringkasan := os.environ.get("GITHUB_STEP_SUMMARY"):
+        if ringkasan:   # anotasi bisa dibaca tanpa login, log tidak
+            print(f"::{'notice' if hasil == 'OK' else 'error'} title={nama}::{hasil} - {ket}", flush=True)
+    if ringkasan:
         Path(ringkasan).write_text("\n".join(tabel) + "\n", encoding="utf-8")
     return int(gagal > 0)
 
