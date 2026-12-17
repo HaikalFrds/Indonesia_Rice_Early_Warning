@@ -1,29 +1,86 @@
 name: Cek rilis FSVA
 
-# Tes: apakah FSVA edisi baru sudah rilis, dan apakah situs sumber data bisa dibuka dari server GitHub.
-# Hanya membaca, tidak mengubah isi repo. Jalan saat file ini di-push, atau manual dari tab Actions.
+# Sebulan sekali mengecek apakah FSVA edisi baru sudah rilis di fsva.badanpangan.go.id.
+# Kalau sudah, dibuat satu Issue sebagai pemberitahuan. Dataset, ramalan, dan website tidak diubah.
+# Produksi Januari-April tetap diambil dari laptop, karena situs BDSP menolak server GitHub (403).
+#
+# File ini berdiri sendiri: bisa disalin ke repo PANGNUSA di lokasi yang sama tanpa diubah.
+# Untuk mencoba pemberitahuannya: tab Actions > Cek rilis FSVA > Run workflow, isi edisi 2026.
 on:
+  schedule:
+    - cron: "17 2 1 * *"   # tanggal 1 tiap bulan, 09.17 WIB
   workflow_dispatch:
+    inputs:
+      edisi:
+        description: "Edisi yang dicek (kosongkan untuk edisi berikutnya)"
+        required: false
   push:
     branches: [main]
     paths:
       - .github/workflows/cek-rilis-fsva.yml
-      - data_scraping_pipeline/cek_rilis_fsva.py
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   cek:
+    # Jadwal bulanan tidak jalan di repo PDA, supaya pemberitahuannya tidak dobel
+    if: github.event_name != 'schedule' || github.repository != 'HaikalFrds/Indonesia_Rice_Early_Warning'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.10"
+      - name: Cek situs FSVA
+        id: cek
+        shell: python
+        env:
+          EDISI: ${{ inputs.edisi }}
+        run: |
+          import csv, json, os, urllib.request
+          from pathlib import Path
 
-      - run: pip install requests
+          def ncpr_terisi(tahun):
+              """Jumlah daerah yang NCPR-nya sudah terisi; 0 berarti edisi itu belum rilis."""
+              url = f"https://fsva.badanpangan.go.id/api/map-data.php?year={tahun}&level=1&code=62"
+              req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+              peta = json.load(urllib.request.urlopen(req, timeout=180))
+              daerah = [g["properties"] for g in peta["vector"]["objects"]["62"]["geometries"]]
+              return sum(((d.get("indicators") or {}).get("1") or {}).get("value") is not None for d in daerah)
 
-      - run: python data_scraping_pipeline/cek_rilis_fsva.py
+          # Edisi terbaru yang sudah ada di dataset, jadi setelah dataset diperbarui yang dicek otomatis edisi sesudahnya
+          dataset = next(Path(".").rglob("dataset_gabungan_kabupaten.csv"))
+          with open(dataset, encoding="utf-8") as f:
+              terakhir = max(int(r["tahun"]) for r in csv.DictReader(f) if r["ncpr_metode_baru"])
+
+          lengkap = ncpr_terisi(terakhir)
+          assert lengkap >= 500, f"FSVA {terakhir} hanya terisi {lengkap} daerah, format situs FSVA mungkin berubah"
+
+          edisi = int(os.environ["EDISI"] or terakhir + 1)
+          terisi = ncpr_terisi(edisi)
+          rilis = terisi >= lengkap
+          status = "SUDAH RILIS" if rilis else "belum rilis" if terisi == 0 else "baru terisi sebagian"
+          print(f"::notice title=FSVA {edisi}::{status} ({terisi} dari {lengkap} daerah terisi)")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"rilis={str(rilis).lower()}\nedisi={edisi}\n")
+
+      - name: Buat pemberitahuan
+        if: steps.cek.outputs.rilis == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EDISI: ${{ steps.cek.outputs.edisi }}
+        run: |
+          judul="FSVA $EDISI sudah rilis"
+          if gh issue list --state all --limit 500 --json title --jq '.[].title' | grep -Fxq "$judul"; then
+            echo "Pemberitahuan sudah pernah dibuat."
+            exit 0
+          fi
+          gh issue create --title "$judul" --body "@HaikalFrds FSVA $EDISI sudah terbit di https://fsva.badanpangan.go.id.
+
+          Yang perlu dikerjakan:
+          1. Di laptop (repo PDA), ubah tahun di skrip \`data_scraping_pipeline\`, lalu ambil data FSVA, BDSP, BPS, harga beras, dan cuaca terbaru.
+          2. Jalankan \`build_fsva_dataset.py\` dan periksa hasilnya.
+          3. Ubah tahun ramalan di notebook, di Colab.
+          4. Push dataset dan notebook ke \`main\` PANGNUSA. Ramalan dan website diperbarui otomatis."
